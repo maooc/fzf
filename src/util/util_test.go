@@ -148,3 +148,112 @@ func TestCompareVersions(t *testing.T) {
 
 	assert("", "3.4.5", -1)
 }
+
+func TestToKebabCase(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"CamelCase", "camel-case"},
+		{"camelCase", "camel-case"},
+		{"CamelCaseWord", "camel-case-word"},
+		{"ABC", "a-b-c"},
+		{"already-kebab", "already-kebab"},
+		{"lowercase", "lowercase"},
+		{"UPPERCASE", "u-p-p-e-r-c-a-s-e"},
+		{"", ""},
+		{"A", "a"},
+		{"a", "a"},
+		{"MyClassName", "my-class-name"},
+		{"XMLParser", "x-m-l-parser"},
+		{"parseHTML", "parse-h-t-m-l"},
+	}
+
+	for _, tc := range tests {
+		result := ToKebabCase(tc.input)
+		if result != tc.expected {
+			t.Errorf("ToKebabCase(%q) = %q, expected %q", tc.input, result, tc.expected)
+		}
+	}
+}
+
+func TestStringsWidth(t *testing.T) {
+	tests := []struct {
+		input    string
+		limit    int
+		expected int
+	}{
+		{"hello", 100, 5},
+		{"hello", 3, 4},
+		{"", 100, 0},
+		{"가나다라마", 10, 10},
+		{"▶▶▶", 100, 3},
+	}
+
+	for _, tc := range tests {
+		width, _ := StringsWidth(tc.input, 0, 0, tc.limit)
+		if width != tc.expected {
+			t.Errorf("StringsWidth(%q, 0, 0, %d) = %d, expected %d",
+				tc.input, tc.limit, width, tc.expected)
+		}
+	}
+}
+
+func TestRunOnce(t *testing.T) {
+	calls := 0
+	f := RunOnce(func() {
+		calls++
+	})
+
+	f()
+	if calls != 1 {
+		t.Errorf("Expected 1 call, got %d", calls)
+	}
+
+	f()
+	if calls != 1 {
+		t.Errorf("Expected still 1 call, got %d", calls)
+	}
+
+	f()
+	if calls != 1 {
+		t.Errorf("Expected still 1 call, got %d", calls)
+	}
+}
+
+func TestAsUint16Boundary(t *testing.T) {
+	tests := []struct {
+		input    int
+		expected uint16
+	}{
+		{0, 0},
+		{1, 1},
+		{-1, 0},
+		{math.MaxUint16, math.MaxUint16},
+		{math.MaxUint16 + 1, math.MaxUint16},
+		{math.MaxInt32, math.MaxUint16},
+		{math.MinInt32, 0},
+	}
+
+	for _, tc := range tests {
+		result := AsUint16(tc.input)
+		if result != tc.expected {
+			t.Errorf("AsUint16(%d) = %d, expected %d", tc.input, result, tc.expected)
+		}
+	}
+}
+
+func TestConstrainGeneric(t *testing.T) {
+	if Constrain(5, 0, 10) != 5 {
+		t.Error("Value within range should be unchanged")
+	}
+	if Constrain(-5, 0, 10) != 0 {
+		t.Error("Value below min should be constrained to min")
+	}
+	if Constrain(15, 0, 10) != 10 {
+		t.Error("Value above max should be constrained to max")
+	}
+	if Constrain(0, 0, 0) != 0 {
+		t.Error("Single value constraint should work")
+	}
+}

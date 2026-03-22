@@ -271,3 +271,155 @@ func TestRadixSortResults(t *testing.T) {
 		}
 	}
 }
+
+func TestResultTiebreakPathname(t *testing.T) {
+	sortCriteria = []criterion{byScore, byPathname}
+
+	tests := []struct {
+		path     string
+		offset   Offset
+		expected uint16
+	}{
+		{"foo/bar/baz", Offset{8, 11}, 1},
+		{"foo/bar/baz", Offset{4, 7}, math.MaxUint16},
+		{"foo/bar/baz", Offset{0, 3}, math.MaxUint16},
+		{"baz", Offset{0, 3}, 1},
+		{"foo\\bar\\baz", Offset{8, 11}, 1},
+		{"/absolute/path", Offset{10, 14}, 1},
+	}
+
+	for _, tc := range tests {
+		item := buildResult(
+			withIndex(&Item{text: util.RunesToChars([]rune(tc.path))}, 1),
+			[]Offset{tc.offset}, 100)
+		if item.points[3] != math.MaxUint16-100 {
+			t.Errorf("Score mismatch: got %d, want %d", item.points[3], math.MaxUint16-100)
+		}
+		if item.points[2] != tc.expected {
+			t.Errorf("Pathname tiebreak for %q offset %v: got %d, want %d",
+				tc.path, tc.offset, item.points[2], tc.expected)
+		}
+	}
+}
+
+func TestResultTiebreakBegin(t *testing.T) {
+	sortCriteria = []criterion{byScore, byBegin}
+
+	tests := []struct {
+		text     string
+		offset   Offset
+		expected uint16
+	}{
+		{"hello world", Offset{0, 5}, 5},
+		{"hello world", Offset{6, 11}, 11},
+		{"  hello", Offset{2, 7}, 5},
+		{"    hello", Offset{4, 9}, 5},
+		{"hello", Offset{0, 5}, 5},
+	}
+
+	for _, tc := range tests {
+		item := buildResult(
+			withIndex(&Item{text: util.RunesToChars([]rune(tc.text))}, 1),
+			[]Offset{tc.offset}, 100)
+		if item.points[2] != tc.expected {
+			t.Errorf("Begin tiebreak for %q offset %v: got %d, want %d",
+				tc.text, tc.offset, item.points[2], tc.expected)
+		}
+	}
+}
+
+func TestResultTiebreakEnd(t *testing.T) {
+	sortCriteria = []criterion{byScore, byEnd}
+
+	tests := []struct {
+		text   string
+		offset Offset
+	}{
+		{"hello world", Offset{0, 5}},
+		{"hello world", Offset{6, 11}},
+		{"  hello", Offset{2, 7}},
+		{"hello", Offset{0, 5}},
+	}
+
+	for _, tc := range tests {
+		item := buildResult(
+			withIndex(&Item{text: util.RunesToChars([]rune(tc.text))}, 1),
+			[]Offset{tc.offset}, 100)
+		if item.points[2] == 0 {
+			t.Errorf("End tiebreak for %q offset %v: got 0, expected non-zero",
+				tc.text, tc.offset)
+		}
+	}
+}
+
+func TestResultTiebreakMultipleCriteria(t *testing.T) {
+	sortCriteria = []criterion{byScore, byLength, byBegin}
+
+	item1 := buildResult(
+		withIndex(&Item{text: util.RunesToChars([]rune("short"))}, 1),
+		[]Offset{{0, 5}}, 100)
+	item2 := buildResult(
+		withIndex(&Item{text: util.RunesToChars([]rune("longer text"))}, 2),
+		[]Offset{{0, 11}}, 100)
+
+	items := []Result{item1, item2}
+	sort.Sort(ByRelevance(items))
+
+	if items[0] != item1 || items[1] != item2 {
+		t.Error("Shorter item should come first with same score")
+	}
+}
+
+func TestResultTiebreakNoValidOffset(t *testing.T) {
+	sortCriteria = []criterion{byScore, byPathname}
+
+	item := buildResult(
+		withIndex(&Item{text: util.RunesToChars([]rune("hello"))}, 1),
+		[]Offset{{0, 0}}, 100)
+
+	if item.points[2] != math.MaxUint16 {
+		t.Errorf("Pathname tiebreak with no valid offset: got %d, want %d",
+			item.points[2], math.MaxUint16)
+	}
+}
+
+func TestResultTiebreakEmptyOffsets(t *testing.T) {
+	sortCriteria = []criterion{byScore, byBegin}
+
+	item := buildResult(
+		withIndex(&Item{text: util.RunesToChars([]rune("hello"))}, 1),
+		[]Offset{}, 100)
+
+	if item.points[2] != math.MaxUint16 {
+		t.Errorf("Begin tiebreak with empty offsets: got %d, want %d",
+			item.points[2], math.MaxUint16)
+	}
+}
+
+func TestCompareRanks(t *testing.T) {
+	rank := func(points [4]uint16, idx int32) Result {
+		return Result{
+			points: points,
+			item:   &Item{text: util.Chars{Index: idx}},
+		}
+	}
+
+	tests := []struct {
+		r1, r2   Result
+		tac      bool
+		expected bool
+	}{
+		{rank([4]uint16{0, 0, 0, 50}, 1), rank([4]uint16{0, 0, 0, 100}, 2), false, true},
+		{rank([4]uint16{0, 0, 0, 100}, 1), rank([4]uint16{0, 0, 0, 100}, 2), false, true},
+		{rank([4]uint16{0, 0, 0, 100}, 2), rank([4]uint16{0, 0, 0, 100}, 1), false, false},
+		{rank([4]uint16{0, 0, 0, 100}, 1), rank([4]uint16{0, 0, 0, 100}, 2), true, false},
+		{rank([4]uint16{0, 0, 0, 100}, 2), rank([4]uint16{0, 0, 0, 100}, 1), true, true},
+	}
+
+	for i, tc := range tests {
+		result := compareRanks(tc.r1, tc.r2, tc.tac)
+		if result != tc.expected {
+			t.Errorf("Test %d: compareRanks tac=%v: got %v, want %v", i, tc.tac, result, tc.expected)
+		}
+	}
+}
