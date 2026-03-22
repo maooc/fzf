@@ -557,3 +557,141 @@ func BenchmarkExtractColor(b *testing.B) {
 		extractColor(ansiBenchmarkString, nil, nil)
 	}
 }
+
+func TestExtractColorUrlHyperlink(t *testing.T) {
+	var state *ansiState
+
+	src := "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\"
+	output, offsets, newState := extractColor(src, state, nil)
+	if output != "link" {
+		t.Errorf("Expected output 'link', got %q", output)
+	}
+	if offsets == nil || len(*offsets) != 1 {
+		t.Fatalf("Expected 1 offset, got %v", offsets)
+	}
+	if (*offsets)[0].color.url == nil {
+		t.Error("Expected URL to be set")
+	}
+	if (*offsets)[0].color.url.uri != "https://example.com" {
+		t.Errorf("Expected URI 'https://example.com', got %q", (*offsets)[0].color.url.uri)
+	}
+	state = newState
+}
+
+func TestExtractColorUrlHyperlinkWithParams(t *testing.T) {
+	var state *ansiState
+
+	src := "\x1b]8;id=123;https://example.com\x1b\\link\x1b]8;;\x1b\\"
+	output, offsets, _ := extractColor(src, state, nil)
+	if output != "link" {
+		t.Errorf("Expected output 'link', got %q", output)
+	}
+	if offsets == nil || len(*offsets) != 1 {
+		t.Fatalf("Expected 1 offset, got %v", offsets)
+	}
+	if (*offsets)[0].color.url == nil {
+		t.Error("Expected URL to be set")
+	}
+	if (*offsets)[0].color.url.params != "id=123" {
+		t.Errorf("Expected params 'id=123', got %q", (*offsets)[0].color.url.params)
+	}
+	if (*offsets)[0].color.url.uri != "https://example.com" {
+		t.Errorf("Expected URI 'https://example.com', got %q", (*offsets)[0].color.url.uri)
+	}
+}
+
+func TestExtractColorUrlHyperlinkMultiple(t *testing.T) {
+	var state *ansiState
+
+	src := "\x1b]8;;https://a.com\x1b\\A\x1b]8;;\x1b\\ \x1b]8;;https://b.com\x1b\\B\x1b]8;;\x1b\\"
+	output, offsets, _ := extractColor(src, state, nil)
+	if output != "A B" {
+		t.Errorf("Expected output 'A B', got %q", output)
+	}
+	if offsets == nil || len(*offsets) != 2 {
+		t.Fatalf("Expected 2 offsets, got %v", offsets)
+	}
+	if (*offsets)[0].color.url == nil || (*offsets)[0].color.url.uri != "https://a.com" {
+		t.Error("First URL mismatch")
+	}
+	if (*offsets)[1].color.url == nil || (*offsets)[1].color.url.uri != "https://b.com" {
+		t.Error("Second URL mismatch")
+	}
+}
+
+func TestAnsiStateUrlToString(t *testing.T) {
+	state := &ansiState{
+		fg:   1,
+		bg:   -1,
+		ul:   -1,
+		attr: 0,
+		lbg:  -1,
+		url:  &url{params: "id=1", uri: "https://example.com"},
+	}
+
+	result := state.ToString()
+	if !strings.Contains(result, "\x1b]8;id=1;https://example.com\x1b\\") {
+		t.Errorf("Expected URL hyperlink in output, got %q", result)
+	}
+}
+
+func TestAnsiStateEqualsWithUrl(t *testing.T) {
+	state1 := &ansiState{
+		fg:   1,
+		bg:   2,
+		ul:   -1,
+		attr: 0,
+		lbg:  -1,
+		url:  nil,
+	}
+
+	state2 := &ansiState{
+		fg:   1,
+		bg:   2,
+		ul:   -1,
+		attr: 0,
+		lbg:  -1,
+		url:  nil,
+	}
+
+	if !state1.equals(state2) {
+		t.Error("States without URL should be equal")
+	}
+
+	state1.url = &url{params: "", uri: "https://example.com"}
+	state2.url = &url{params: "", uri: "https://example.com"}
+	if state1.equals(state2) {
+		t.Error("States with different URL pointers should not be equal (pointer comparison)")
+	}
+
+	sameUrl := &url{params: "", uri: "https://example.com"}
+	state1.url = sameUrl
+	state2.url = sameUrl
+	if !state1.equals(state2) {
+		t.Error("States with same URL pointer should be equal")
+	}
+}
+
+func TestExtractColorUrlWithColor(t *testing.T) {
+	var state *ansiState
+
+	src := "\x1b[31m\x1b]8;;https://example.com\x1b\\red link\x1b]8;;\x1b\\"
+	output, offsets, _ := extractColor(src, state, nil)
+	if output != "red link" {
+		t.Errorf("Expected output 'red link', got %q", output)
+	}
+	if offsets == nil || len(*offsets) < 1 {
+		t.Fatalf("Expected at least 1 offset, got %v", offsets)
+	}
+
+	var foundRedWithUrl bool
+	for _, off := range *offsets {
+		if off.color.fg == 1 && off.color.url != nil {
+			foundRedWithUrl = true
+			break
+		}
+	}
+	if !foundRedWithUrl {
+		t.Error("Expected to find offset with red color and URL")
+	}
+}

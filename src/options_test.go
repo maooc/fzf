@@ -569,3 +569,220 @@ func TestMaskActionContents(t *testing.T) {
 		t.Errorf("Not masked: %s", masked)
 	}
 }
+
+func TestParseRangeInvalid(t *testing.T) {
+	tests := []struct {
+		input string
+		valid bool
+	}{
+		{"", false},
+		{"0", false},
+		{"0..5", false},
+		{"-0", false},
+		{"..0", false},
+		{"abc", false},
+		{"1abc", false},
+		{"1..2..3", false},
+		{"1..-2", true},
+		{"-2..1", false},
+	}
+
+	for _, tc := range tests {
+		_, ok := ParseRange(&tc.input)
+		if ok != tc.valid {
+			t.Errorf("ParseRange(%q): valid=%v, expected=%v", tc.input, ok, tc.valid)
+		}
+	}
+}
+
+func TestSplitNthInvalid(t *testing.T) {
+	tests := []struct {
+		input string
+		valid bool
+	}{
+		{"1", true},
+		{"1,2,3", true},
+		{"1..2", true},
+		{"", false},
+		{",", false},
+		{",,", false},
+		{"0", false},
+		{"0..1", false},
+	}
+
+	for _, tc := range tests {
+		_, err := splitNth(tc.input)
+		if (err == nil) != tc.valid {
+			t.Errorf("splitNth(%q): valid=%v, expected=%v", tc.input, err == nil, tc.valid)
+		}
+	}
+}
+
+func TestPreviewWindowEdgeCases(t *testing.T) {
+	opts := optsFor("--preview-window=0")
+	if opts.Preview.size.size != 0 {
+		t.Errorf("Expected size 0, got %g", opts.Preview.size.size)
+	}
+
+	opts = optsFor("--preview-window=99%")
+	if opts.Preview.size.size != 99 || !opts.Preview.size.percent {
+		t.Errorf("Expected 99%%, got %g%%=%v", opts.Preview.size.size, opts.Preview.size.percent)
+	}
+
+	opts = optsFor("--preview-window=down:50%:wrap:hidden")
+	if opts.Preview.position != posDown || opts.Preview.size.size != 50 || !opts.Preview.wrap || !opts.Preview.hidden {
+		t.Errorf("Unexpected preview options: %+v", opts.Preview)
+	}
+}
+
+func TestHistoryFileEdgeCases(t *testing.T) {
+	opts := optsFor()
+	if opts.History != nil {
+		t.Error("Default history should be nil")
+	}
+
+	opts = optsFor("--history=/dev/null")
+	if opts.History == nil {
+		t.Error("History should not be nil")
+	}
+}
+
+func TestMultiOption(t *testing.T) {
+	opts := optsFor()
+	if opts.Multi > 0 {
+		t.Error("Default should not be multi")
+	}
+
+	opts = optsFor("-m")
+	if opts.Multi != maxMulti {
+		t.Errorf("Expected Multi=%d, got %d", maxMulti, opts.Multi)
+	}
+
+	opts = optsFor("--multi=5")
+	if opts.Multi != 5 {
+		t.Errorf("Expected Multi=5, got %d", opts.Multi)
+	}
+}
+
+func TestSyncOption(t *testing.T) {
+	opts := optsFor()
+	if opts.Sync {
+		t.Error("Default should not be sync")
+	}
+
+	opts = optsFor("--sync")
+	if !opts.Sync {
+		t.Error("Sync should be true")
+	}
+}
+
+func TestTacOption(t *testing.T) {
+	opts := optsFor()
+	if opts.Tac {
+		t.Error("Default should not be tac")
+	}
+
+	opts = optsFor("--tac")
+	if !opts.Tac {
+		t.Error("Tac should be true")
+	}
+}
+
+func TestRead0Option(t *testing.T) {
+	opts := optsFor()
+	if opts.ReadZero {
+		t.Error("Default should not read zero")
+	}
+
+	opts = optsFor("--read0")
+	if !opts.ReadZero {
+		t.Error("ReadZero should be true")
+	}
+}
+
+func TestExactOption(t *testing.T) {
+	opts := optsFor()
+	if !opts.Fuzzy {
+		t.Error("Default should be fuzzy")
+	}
+
+	opts = optsFor("-e")
+	if opts.Fuzzy {
+		t.Error("Fuzzy should be false with -e (--exact)")
+	}
+
+	opts = optsFor("--exact")
+	if opts.Fuzzy {
+		t.Error("Fuzzy should be false with --exact")
+	}
+
+	opts = optsFor("+e")
+	if !opts.Fuzzy {
+		t.Error("Fuzzy should be true with +e (--no-exact)")
+	}
+}
+
+func TestCaseOption(t *testing.T) {
+	opts := optsFor()
+	if opts.Case != CaseSmart {
+		t.Errorf("Default should be CaseSmart, got %v", opts.Case)
+	}
+
+	opts = optsFor("-i")
+	if opts.Case != CaseIgnore {
+		t.Errorf("Case should be CaseIgnore with -i, got %v", opts.Case)
+	}
+
+	opts = optsFor("+i")
+	if opts.Case != CaseRespect {
+		t.Errorf("Case should be CaseRespect with +i, got %v", opts.Case)
+	}
+}
+
+func TestQueryOption(t *testing.T) {
+	opts := optsFor()
+	if opts.Query != "" {
+		t.Error("Default query should be empty")
+	}
+
+	opts = optsFor("--query=initial query")
+	if opts.Query != "initial query" {
+		t.Errorf("Expected 'initial query', got %q", opts.Query)
+	}
+}
+
+func TestSelect1Option(t *testing.T) {
+	opts := optsFor()
+	if opts.Select1 {
+		t.Error("Default Select1 should be false")
+	}
+
+	opts = optsFor("--select-1")
+	if !opts.Select1 {
+		t.Error("Select1 should be true")
+	}
+}
+
+func TestExit0Option(t *testing.T) {
+	opts := optsFor()
+	if opts.Exit0 {
+		t.Error("Default Exit0 should be false")
+	}
+
+	opts = optsFor("--exit-0")
+	if !opts.Exit0 {
+		t.Error("Exit0 should be true")
+	}
+}
+
+func TestFilterOption(t *testing.T) {
+	opts := optsFor()
+	if opts.Filter != nil {
+		t.Error("Default Filter should be nil")
+	}
+
+	opts = optsFor("--filter=pattern")
+	if opts.Filter == nil || *opts.Filter != "pattern" {
+		t.Errorf("Expected Filter='pattern', got %v", opts.Filter)
+	}
+}
