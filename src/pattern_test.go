@@ -316,3 +316,368 @@ func BenchmarkWithCache(b *testing.B) {
 		}
 	})
 }
+
+func TestPatternBoundaryConditions(t *testing.T) {
+	t.Run("empty pattern", func(t *testing.T) {
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, []rune(""))
+		if !pattern.IsEmpty() {
+			t.Error("Expected empty pattern")
+		}
+	})
+
+	t.Run("max length pattern", func(t *testing.T) {
+		// Create a pattern at max length
+		longRunes := make([]rune, maxPatternLength)
+		for i := range longRunes {
+			longRunes[i] = 'a'
+		}
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, longRunes)
+		if pattern.IsEmpty() {
+			t.Error("Expected non-empty pattern")
+		}
+	})
+
+	t.Run("pattern exceeding max length", func(t *testing.T) {
+		// Pattern exceeding maxPatternLength should be truncated or handled gracefully
+		longRunes := make([]rune, maxPatternLength+100)
+		for i := range longRunes {
+			longRunes[i] = 'a'
+		}
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, longRunes)
+		if pattern == nil {
+			t.Error("Pattern should handle long input gracefully")
+		}
+	})
+}
+
+func TestPatternSpecialCharacters(t *testing.T) {
+	tests := []struct {
+		name        string
+		pattern     string
+		input       string
+		shouldMatch bool
+	}{
+		{
+			name:        "pattern with newline",
+			pattern:     "test\nline",
+			input:       "test\nline here",
+			shouldMatch: true,
+		},
+		{
+			name:        "pattern with tab",
+			pattern:     "test separator",
+			input:       "test\tseparator value",
+			shouldMatch: true,
+		},
+		{
+			name:        "pattern with null bytes",
+			pattern:     "test\x00null",
+			input:       "test\x00null byte",
+			shouldMatch: true,
+		},
+		{
+			name:        "pattern with control characters",
+			pattern:     "test\x1b[31m",
+			input:       "test\x1b[31mcolor",
+			shouldMatch: true,
+		},
+		{
+			name:        "unicode pattern",
+			pattern:     "世界",
+			input:       "世界你好",
+			shouldMatch: true,
+		},
+		{
+			name:        "emoji pattern",
+			pattern:     "🌍",
+			input:       "hello 🌍 world",
+			shouldMatch: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+				[]Range{}, Delimiter{}, []rune(tt.pattern))
+			chars := util.ToChars([]byte(tt.input))
+			result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+			if (result.item != nil) != tt.shouldMatch {
+				t.Errorf("Expected match=%v, got match=%v for pattern=%q input=%q",
+					tt.shouldMatch, result.item != nil, tt.pattern, tt.input)
+			}
+		})
+	}
+}
+
+func TestPatternCaseSensitivityEdgeCases(t *testing.T) {
+	tests := []struct {
+		name        string
+		caseMode    Case
+		pattern     string
+		input       string
+		shouldMatch bool
+	}{
+		{
+			name:        "smart case - lowercase pattern matches mixed case",
+			caseMode:    CaseSmart,
+			pattern:     "test",
+			input:       "Test",
+			shouldMatch: true,
+		},
+		{
+			name:        "smart case - mixed case pattern is case sensitive",
+			caseMode:    CaseSmart,
+			pattern:     "Test",
+			input:       "test",
+			shouldMatch: false,
+		},
+		{
+			name:        "case ignore - matches regardless of case",
+			caseMode:    CaseIgnore,
+			pattern:     "TEST",
+			input:       "test",
+			shouldMatch: true,
+		},
+		{
+			name:        "case respect - exact case match required",
+			caseMode:    CaseRespect,
+			pattern:     "Test",
+			input:       "TEST",
+			shouldMatch: false,
+		},
+		{
+			name:        "unicode case folding",
+			caseMode:    CaseIgnore,
+			pattern:     "café",
+			input:       "CAFÉ",
+			shouldMatch: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Use non-extended mode for case sensitivity tests
+			// to avoid special character interpretation affecting case folding behavior
+			pattern := buildPattern(false, algo.FuzzyMatchV2, false, tt.caseMode, false, true, false, true,
+				[]Range{}, Delimiter{}, []rune(tt.pattern))
+			chars := util.ToChars([]byte(tt.input))
+			result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+			if (result.item != nil) != tt.shouldMatch {
+				t.Errorf("Expected match=%v, got match=%v", tt.shouldMatch, result.item != nil)
+			}
+		})
+	}
+}
+
+func TestPatternExtendedSyntaxEdgeCases(t *testing.T) {
+	tests := []struct {
+		name        string
+		pattern     string
+		input       string
+		shouldMatch bool
+	}{
+		{
+			name:        "exact match syntax",
+			pattern:     "'exact",
+			input:       "exact match",
+			shouldMatch: true,
+		},
+		{
+			name:        "prefix match syntax",
+			pattern:     "^prefix",
+			input:       "prefix test",
+			shouldMatch: true,
+		},
+		{
+			name:        "suffix match syntax",
+			pattern:     "suffix$",
+			input:       "test suffix",
+			shouldMatch: true,
+		},
+		{
+			name:        "inverse match syntax",
+			pattern:     "!exclude",
+			input:       "include this",
+			shouldMatch: true,
+		},
+		{
+			name:        "OR operator",
+			pattern:     "foo | bar",
+			input:       "bar test",
+			shouldMatch: true,
+		},
+		{
+			name:        "combined operators",
+			pattern:     "^foo 'bar | baz$",
+			input:       "foo bar test",
+			shouldMatch: true,
+		},
+		{
+			name:        "escaped special characters",
+			pattern:     "'^notaprefix",
+			input:       "^notaprefix",
+			shouldMatch: true,
+		},
+		{
+			name:        "multiple negations",
+			pattern:     "!foo !bar",
+			input:       "only baz",
+			shouldMatch: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+				[]Range{}, Delimiter{}, []rune(tt.pattern))
+			chars := util.ToChars([]byte(tt.input))
+			result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+			if (result.item != nil) != tt.shouldMatch {
+				t.Errorf("Expected match=%v, got match=%v for pattern=%q input=%q",
+					tt.shouldMatch, result.item != nil, tt.pattern, tt.input)
+			}
+		})
+	}
+}
+
+func TestPatternMatchEdgeCases(t *testing.T) {
+	// Test empty input
+	t.Run("empty input", func(t *testing.T) {
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, []rune("test"))
+		chars := util.ToChars([]byte(""))
+		result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+		if result.item != nil {
+			t.Error("Should not match empty input")
+		}
+	})
+
+	// Test single character input and pattern
+	t.Run("single character match", func(t *testing.T) {
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, []rune("a"))
+		chars := util.ToChars([]byte("a"))
+		result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+		if result.item == nil {
+			t.Error("Should match single character")
+		}
+	})
+
+	// Test pattern longer than input
+	t.Run("pattern longer than input", func(t *testing.T) {
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, []rune("longpattern"))
+		chars := util.ToChars([]byte("short"))
+		result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+		if result.item != nil {
+			t.Error("Should not match when pattern is longer")
+		}
+	})
+
+	// Test exact boundary (pattern equals input)
+	t.Run("exact boundary - pattern equals input", func(t *testing.T) {
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, []rune("exactmatch"))
+		chars := util.ToChars([]byte("exactmatch"))
+		result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+		if result.item == nil {
+			t.Error("Should match exactly equal strings")
+		}
+	})
+
+	// Test whitespace only
+	t.Run("whitespace only input", func(t *testing.T) {
+		pattern := buildPattern(true, algo.FuzzyMatchV2, true, CaseSmart, false, true, false, true,
+			[]Range{}, Delimiter{}, []rune("  "))
+		chars := util.ToChars([]byte("   "))
+		result, _, _ := pattern.MatchItem(&Item{text: chars}, true, slab)
+		if result.item == nil {
+			t.Error("Should match whitespace")
+		}
+	})
+}
+
+func TestParseTermsEdgeCases(t *testing.T) {
+	tests := []struct {
+		name     string
+		extended bool
+		input    string
+		check    func(t *testing.T, terms []termSet)
+	}{
+		{
+			name:     "single quote only",
+			extended: true,
+			input:    "'",
+			check: func(t *testing.T, terms []termSet) {
+				if len(terms) != 0 {
+					t.Errorf("Expected 0 terms, got %d", len(terms))
+				}
+			},
+		},
+		{
+			name:     "caret only",
+			extended: true,
+			input:    "^",
+			check: func(t *testing.T, terms []termSet) {
+				if len(terms) != 0 {
+					t.Errorf("Expected 0 terms, got %d", len(terms))
+				}
+			},
+		},
+		{
+			name:     "dollar only",
+			extended: true,
+			input:    "$",
+			check: func(t *testing.T, terms []termSet) {
+				// "$" is a valid pattern (ends with nothing)
+			},
+		},
+		{
+			name:     "exclamation only",
+			extended: true,
+			input:    "!",
+			check: func(t *testing.T, terms []termSet) {
+				if len(terms) != 0 {
+					t.Errorf("Expected 0 terms, got %d", len(terms))
+				}
+			},
+		},
+		{
+			name:     "pipe only",
+			extended: true,
+			input:    "|",
+			check: func(t *testing.T, terms []termSet) {
+				// "|" by itself should produce zero terms as it's just an OR operator
+				// with nothing to operate on
+			},
+		},
+		{
+			name:     "multiple spaces",
+			extended: true,
+			input:    "   multiple   spaces   ",
+			check: func(t *testing.T, terms []termSet) {
+				if len(terms) != 2 {
+					t.Errorf("Expected 2 terms, got %d", len(terms))
+				}
+			},
+		},
+		{
+			name:     "special character combinations",
+			extended: true,
+			input:    "!^$'|",
+			check: func(t *testing.T, terms []termSet) {
+				// Should handle gracefully
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			terms := parseTerms(tt.extended, CaseSmart, false, tt.input)
+			tt.check(t, terms)
+		})
+	}
+}

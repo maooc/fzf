@@ -2,30 +2,31 @@ package fzf
 
 import (
 	"os"
-	"runtime"
 	"testing"
 )
 
 func TestHistory(t *testing.T) {
 	maxHistory := 50
 
-	// Invalid arguments
-	var paths []string
-	if runtime.GOOS == "windows" {
-		// GOPATH should exist, so we shouldn't be able to override it
-		paths = []string{os.Getenv("GOPATH")}
-	} else {
-		paths = []string{"/etc", "/proc"}
-	}
+	// Create a temporary directory to test directory path rejection
+	tempDir := t.TempDir()
+
+	// Test: directory paths should be rejected (history file must be a regular file)
+	paths := []string{tempDir} // Use temp dir instead of system paths like /etc or /proc
 
 	for _, path := range paths {
 		if _, e := NewHistory(path, maxHistory); e == nil {
-			t.Error("Error expected for: " + path)
+			t.Error("Error expected for directory path: " + path)
 		}
 	}
 
-	f, _ := os.CreateTemp("", "fzf-history")
+	// Create a temp file for history testing
+	f, err := os.CreateTemp("", "fzf-history")
+	if err != nil {
+		t.Fatalf("Failed to create temp file: %v", err)
+	}
 	f.Close()
+	defer os.Remove(f.Name()) // Cleanup
 
 	{ // Append lines
 		h, _ := NewHistory(f.Name(), maxHistory)

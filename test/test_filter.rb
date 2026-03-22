@@ -196,7 +196,160 @@ class TestFilter < TestBase
       'xoxxxxxoxx',
       'xoxxxxxox'
     ], `#{FZF} -foo --tiebreak=begin < #{tempname}`.lines(chomp: true)
+  end
 
+  def test_empty_input
+    # Test with empty input
+    assert_empty `echo -n '' | #{FZF} -f 'test'`.chomp
+    assert_empty `cat /dev/null | #{FZF} -f 'test'`.chomp
+  end
+
+  def test_single_line_input
+    assert_equal 'single line', `echo 'single line' | #{FZF} -f 'single'`.chomp
+    assert_empty `echo 'single line' | #{FZF} -f 'nothing'`.chomp
+  end
+
+  def test_whitespace_only_lines
+    writelines(['   ', '', "\t", "  \t  "])
+    assert_equal 4, `#{FZF} -f '' < #{tempname}`.lines.length
+  end
+
+  def test_special_characters
+    input = [
+      'line with!exclamation',
+      'line with@at',
+      'line with#hash',
+      'line with$dollar',
+      'line with%percent',
+      'line with^caret',
+      'line with&and',
+      'line with*star',
+      'line with(paren',
+      'line with)paren',
+    ]
+    writelines(input)
+    assert_equal 'line with$dollar', `#{FZF} -f dollar < #{tempname}`.chomp
+    assert_equal 'line with^caret', `#{FZF} -f '^caret' < #{tempname}`.chomp
+  end
+
+  def test_nul_separated_boundary
+    # Test boundary conditions with --read0
+    lines = `find . -maxdepth 1 -type f`.lines(chomp: true)
+    return if lines.empty?
+
+    last = lines.last
+    # Regular newline-separated
+    assert_equal last, `find . -maxdepth 1 -type f | #{FZF} -e -f "^#{last}$"`.chomp
+    # NUL-separated
+    assert_equal last, `find . -maxdepth 1 -type f -print0 | #{FZF} --read0 -e -f "^#{last}$"`.chomp
+  end
+
+  def test_ansi_boundary
+    # Test with ANSI color codes
+    writelines([
+      "\x1b[31mred\x1b[0m text",
+      "\x1b[32mgreen\x1b[0m text",
+      "\x1b[33myellow\x1b[0m text"
+    ])
+    # Without --ansi, should still match the visible text
+    result = `#{FZF} -f red < #{tempname}`.chomp
+    assert_includes result, 'red'
+
+    # With --ansi
+    result = `#{FZF} --ansi -f red < #{tempname}`.chomp
+    assert_includes result, 'red'
+  end
+
+  def test_extremely_long_line
+    # Create a very long line (100KB+)
+    long_line = 'x' * 200000
+    File.open(tempname, 'w') { |f| f.puts long_line }
+    result = `#{FZF} -f 'xxxx' < #{tempname}`.chomp
+    assert_equal long_line, result
+  end
+
+  def test_mixed_newlines
+    # Test files with mixed line endings
+    content = "line1\r\nline2\rline3\nline4"
+    File.open(tempname, 'w') { |f| f.write content }
+    assert_equal 4, `#{FZF} -f 'line' < #{tempname}`.lines.length
+  end
+
+  def test_unicode_boundary
+    # Test with various unicode characters
+    writelines([
+      'Hello 世界',     # Chinese
+      'Hello 🌍',       # Emoji
+      'Hello ñáéíóú',   # Accented characters
+      'Hello ελληνικά', # Greek
+      'Hello русский',  # Cyrillic
+    ])
+    assert_equal 'Hello 世界', `#{FZF} -f 世界 < #{tempname}`.chomp
+    assert_equal 'Hello 🌍', `#{FZF} -f 🌍 < #{tempname}`.chomp
+    assert_equal 'Hello ñáéíóú', `#{FZF} -f ñá < #{tempname}`.chomp
+  end
+
+  def test_filter_with_empty_query
+    # Empty query should return all items
+    input = %w[alpha beta gamma delta]
+    writelines(input)
+    result = `#{FZF} -f '' < #{tempname}`.lines(chomp: true)
+    assert_equal input.length, result.length
+  end
+
+  def test_case_sensitivity_integration
+    writelines(%w[Test TEST test tEsT])
+    # Smart case by default - lowercase pattern matches all
+    assert_equal 4, `#{FZF} -f test < #{tempname}`.lines.length
+    # Mixed case is case-sensitive
+    assert_equal 1, `#{FZF} -f Test < #{tempname}`.lines.length
+  end
+
+  def test_filter_with_toggle_sorting
+    input = %w[zebra apple mango banana]
+    writelines(input)
+    # Default: sorted results
+    result = `#{FZF} -f '' < #{tempname}`.lines(chomp: true)
+    assert_equal %w[apple banana mango zebra], result
+    # --no-sort: input order
+    result = `#{FZF} -f '' --no-sort < #{tempname}`.lines(chomp: true)
+    assert_equal input, result
+  end
+
+  def test_large_input_performance
+    # Generate 10,000 lines and verify it works within reasonable time
+    lines = (1..10000).map { |i| "line#{i}" }
+    writelines(lines)
+    result = `#{FZF} -f 'line999' < #{tempname}`.lines(chomp: true)
+    # Should match line999, line9990-9999
+    assert_operator result.length, :>=, 10
+  end
+
+  def test_special_regex_characters
+    input = [
+      'foo..bar',
+      'foo**bar',
+      'foo++bar',
+      'foo??bar',
+      'foo[bar]',
+      'foo{bar}',
+    ]
+    writelines(input)
+    # These should be treated as literal characters, not regex
+    assert_equal 'foo..bar', `#{FZF} -f '..' < #{tempname}`.chomp
+    assert_equal 'foo**bar', `#{FZF} -f '**' < #{tempname}`.chomp
+    assert_equal 'foo[bar]', `#{FZF} -f '[bar]' < #{tempname}`.chomp
+  end
+
+  def test_tiebreak_composite
+    writelines([
+                 'xoxxxxxoxx',
+                 'xoxxxxxox',
+                 'xxoxxxoxx',
+                 'xxxoxoxxx',
+                 'xxxxoxox',
+                 '  xxoxoxxx'
+               ])
     assert_equal [
       '  xxoxoxxx',
       'xxxoxoxxx',

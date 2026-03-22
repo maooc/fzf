@@ -446,8 +446,8 @@ func TestPowershellCommands(t *testing.T) {
 	// to force powershell-style escaping we temporarily set environment variable that fzf honors
 	shellBackup := os.Getenv("SHELL")
 	os.Setenv("SHELL", "powershell")
+	defer os.Setenv("SHELL", shellBackup) // Use defer for proper cleanup even if test fails
 	testCommands(t, tests)
-	os.Setenv("SHELL", shellBackup)
 }
 
 /*
